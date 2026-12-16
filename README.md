@@ -15,6 +15,7 @@ Consome exclusivamente `public.notification`, tipo `WHATSAPP`, status `PENDENTE`
 - Toda finalização exige ID, worker UUID, timestamp exato da reserva, `WHATSAPP`, `PENDENTE` e reserva não expirada. O token de timestamp trafega como texto PostgreSQL, preservando microssegundos.
 - `to` e `data` nunca são alterados. `updated_at` continua sendo a hora real da alteração, nunca um agendamento futuro.
 - API Key, destinatário e mensagens não aparecem nos logs por padrão. Erros externos são convertidos em códigos fixos; objetos Axios/Prisma nunca são registrados.
+- Rejeições HTTP 400 conhecidas preservam um motivo seguro: `HTTP_REJECTED_400_RECIPIENT_NOT_ON_WHATSAPP` significa que a Evolution informou `exists=false` para o contato solicitado; `HTTP_REJECTED_400_TEXT_REQUIRED` indica texto ausente. Isso descreve a resposta do provedor, não uma verificação independente do número. Respostas desconhecidas continuam como `HTTP_REJECTED_400`, sem salvar o corpo bruto. O histórico existente não é reclassificado. Não há consulta adicional nem reenvio automático para obter o diagnóstico.
 - Módulos pequenos separam configuração, persistência, envio, normalização, política e execução. Interfaces específicas (`NotificationRepository`, `MessageGateway`) permitem substituir implementações sem acoplamento à infraestrutura. SOLID é aplicado sem hierarquias ou classes adicionais sem finalidade.
 
 ### Retentativa e quarentena sem migration

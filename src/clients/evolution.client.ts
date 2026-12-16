@@ -1,6 +1,7 @@
 import axios, { type AxiosInstance } from 'axios';
 import { z } from 'zod';
 import { validateImage } from '../services/message.service.js';
+import { evolutionRejectionCode } from './evolution-rejection.js';
 import type { Config } from '../config/env.js';
 import { DeliveryError, type MessageGateway, type ImageAttachment } from '../types/notification.js';
 const accepted = z.object({
@@ -72,7 +73,8 @@ export class EvolutionClient implements MessageGateway {
       // Only explicit auth/validation rejections are treated as definitive.
       // Even 429/5xx may originate after acceptance: never retry these blindly.
       if (status && [400,401,403,404,405,413,415,422].includes(status))
-        throw new DeliveryError('permanent',status === 401 || status === 403 ? 'AUTHENTICATION' : `HTTP_REJECTED_${status}`);
+        throw new DeliveryError('permanent',status === 401 || status === 403 ? 'AUTHENTICATION'
+          : evolutionRejectionCode(status,axios.isAxiosError(error) ? error.response?.data : undefined,number));
       throw new DeliveryError('uncertain',status ? `HTTP_UNCERTAIN_${status}` : 'TRANSPORT_UNCERTAIN');
     }
   }

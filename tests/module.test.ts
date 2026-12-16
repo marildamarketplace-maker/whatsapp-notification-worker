@@ -128,8 +128,8 @@ describe('module delivery policy',()=>{
   const {service,repo,gateway}=mocks();gateway.send.mockRejectedValue(new DeliveryError('uncertain',code));await service.processMessage(message);
   expect(gateway.send).toHaveBeenCalledOnce();expect(repo.finish).toHaveBeenCalledWith(message,'INCERTO',code,null);
  });
- it('known provider rejection fails without retry',async()=>{
-  const {service,repo,gateway}=mocks();gateway.send.mockRejectedValue(new DeliveryError('permanent','HTTP_REJECTED_400'));await service.processMessage(message);expect(gateway.send).toHaveBeenCalledOnce();expect(repo.finish).toHaveBeenCalledWith(message,'FALHA','HTTP_REJECTED_400',null);
+ it.each(['HTTP_REJECTED_400','HTTP_REJECTED_400_RECIPIENT_NOT_ON_WHATSAPP','HTTP_REJECTED_400_TEXT_REQUIRED'])('persists provider rejection %s without retry',async code=>{
+  const {service,repo,gateway}=mocks();gateway.send.mockRejectedValue(new DeliveryError('permanent',code));await service.processMessage(message);expect(gateway.send).toHaveBeenCalledOnce();expect(repo.finish).toHaveBeenCalledWith(message,'FALHA',code,null);
  });
  it('persist failure after accepted POST never resends',async()=>{
   const {service,repo,gateway}=mocks();repo.finish.mockRejectedValue(new Error('database unavailable'));await service.processMessage(message);expect(gateway.send).toHaveBeenCalledOnce();
