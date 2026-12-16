@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createModulePool} from '../src/module/runtime.js';
 import {loadModuleConfig,runtimeMode} from '../src/module/config.js';
-import {normalizeModuleRecipient, type Command, type Message, type RuntimeRepository} from '../src/module/contracts.js';
+import {instanceSchema,messageSchema,normalizeModuleRecipient, type Command, type Message, type RuntimeRepository} from '../src/module/contracts.js';
 import {ModuleService} from '../src/module/service.js';
 import {ModuleEvolutionGateway} from '../src/module/gateway.js';
 import {PrivateModuleStorage} from '../src/module/storage.js';
@@ -27,6 +27,35 @@ function mocks(){
   const service=new ModuleService(repo,gateway,storage,config,createLogger('silent'),async()=>{});
   return {repo,gateway,storage,service};
 }
+describe('legacy PostgreSQL identity references',()=>{
+ const legacyApp='00000000-0000-0000-0000-000000000001';
+ it('provisions an existing application without rejecting its UUID before the provider call',async()=>{
+  const {repo,gateway,service}=mocks();
+  const legacy={...inst,aplicativo_id:legacyApp,telefone:null,estado:'CREATING' as const};
+  repo.instance.mockImplementation(async()=>instanceSchema.parse(legacy));
+  gateway.identity.mockResolvedValueOnce(null).mockResolvedValueOnce({phone:null,state:'DISCONNECTED'});
+  const create={...command,tipo:'CREATE' as const};
+  await service.processCommand(create);
+  expect(gateway.create).toHaveBeenCalledOnce();
+  expect(repo.updateIdentity).toHaveBeenCalledWith(legacy,null,'DISCONNECTED');
+  expect(repo.finishCommand).toHaveBeenCalledWith(create,'CONCLUIDO',null,{});
+ });
+ it('delivers a claimed message whose application has a legacy PostgreSQL UUID',async()=>{
+  const {repo,gateway,service}=mocks();
+  const legacy={...inst,aplicativo_id:legacyApp};
+  repo.instance.mockImplementation(async()=>instanceSchema.parse(legacy));
+  const claimed=messageSchema.parse({...message,aplicativo_id:legacyApp});
+  await service.processMessage(claimed);
+  expect(repo.markSending).toHaveBeenCalledWith(claimed);
+  expect(gateway.send).toHaveBeenCalledOnce();
+  expect(repo.finish).toHaveBeenCalledWith(claimed,'ACEITO_EVOLUTION',null,'provider-fixture');
+ });
+ it('rejects malformed references and keeps generated resource identifiers strict',()=>{
+  expect(instanceSchema.safeParse({...inst,aplicativo_id:'invalid-app'}).success).toBe(false);
+  expect(instanceSchema.safeParse({...inst,id:legacyApp}).success).toBe(false);
+  expect(messageSchema.safeParse({...message,instancia_id:legacyApp}).success).toBe(false);
+ });
+});
 describe('module gates and recipient contract',()=>{
  it('keeps legacy default and requires explicit cutover',()=>{
   expect(runtimeMode({})).toBe('legacy');expect(()=>runtimeMode({WORKER_MODE:'typo'})).toThrow();

@@ -1,7 +1,9 @@
 import { z } from 'zod';
-export const instanceSchema=z.object({id:z.uuid(), aplicativo_id:z.uuid(), usuario_id:z.uuid(), evolution_name:z.string().regex(/^[A-Za-z0-9_-]+$/), telefone:z.string().nullable(), estado:z.enum(['CREATING','CONNECTING','CONNECTED','DISCONNECTED','DELETING','DELETED']), geracao:z.coerce.string(), habilitada:z.boolean()});
+// Existing PostgreSQL app/user IDs may have no RFC version or variant bits.
+const referenceUuid=z.guid();
+export const instanceSchema=z.object({id:z.uuid(), aplicativo_id:referenceUuid, usuario_id:referenceUuid, evolution_name:z.string().regex(/^[A-Za-z0-9_-]+$/), telefone:z.string().nullable(), estado:z.enum(['CREATING','CONNECTING','CONNECTED','DISCONNECTED','DELETING','DELETED']), geracao:z.coerce.string(), habilitada:z.boolean()});
 export type Instance = z.infer<typeof instanceSchema>;
-export const messageSchema=z.object({id:z.uuid(), instancia_id:z.uuid(), aplicativo_id:z.uuid(), usuario_id:z.uuid().nullable(), namespace:z.string(), geracao:z.coerce.string(), tipo:z.enum(['text','image']), destinatario:z.string(), texto:z.string().nullable(), media_id:z.uuid().nullable(), worker_id:z.uuid(), lease_token:z.uuid(), content_expires_at:z.coerce.date()});
+export const messageSchema=z.object({id:z.uuid(), instancia_id:z.uuid(), aplicativo_id:referenceUuid, usuario_id:referenceUuid.nullable(), namespace:z.string(), geracao:z.coerce.string(), tipo:z.enum(['text','image']), destinatario:z.string(), texto:z.string().nullable(), media_id:z.uuid().nullable(), worker_id:z.uuid(), lease_token:z.uuid(), content_expires_at:z.coerce.date()});
 export type Message = z.infer<typeof messageSchema>;
 export const commandSchema=z.object({id:z.uuid(), instancia_id:z.uuid(), tipo:z.enum(['CREATE','CONNECT','STATUS','DISCONNECT','DELETE','SINCRONIZAR_GRUPOS','VALIDATE_MEDIA']), resultado:z.unknown().optional(), geracao:z.coerce.string(), worker_id:z.uuid(), lease_token:z.uuid()});
 export type Command=z.infer<typeof commandSchema>;
