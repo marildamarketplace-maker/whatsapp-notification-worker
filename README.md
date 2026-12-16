@@ -355,3 +355,8 @@ O envio usa `POST /message/sendMedia/{instance}` com `mediatype=image`, conforme
 Por segurança, URLs, caminhos locais, SVG e data URIs não são aceitos. O worker verifica tamanho, codificação Base64 canônica e assinatura JPEG/PNG; isso não substitui decodificação completa ou análise antimalware no produtor. Payload inválido termina em `ERRO / INVALID_IMAGE_PAYLOAD` antes de acessar a Evolution. Não registre o Base64 nos logs. Considere o aumento de aproximadamente 33% no armazenamento pelo Base64 e limite o tamanho também no serviço que cria notificações.
 
 Implementação validada com testes locais e servidor HTTP simulado; entrega de imagem no WhatsApp real ainda exige homologação. Não inicie o worker contra produção apenas para testar, pois ele consome todas as notificações elegíveis.
+
+
+## Módulo com múltiplos números
+
+O modo opt-in `WORKER_MODE=module` e sua ativação/corte, testes e recuperação estão em [docs/module-runtime.md](docs/module-runtime.md). O padrão continua legado; nenhuma migration ou envio é executado pela configuração de exemplo.

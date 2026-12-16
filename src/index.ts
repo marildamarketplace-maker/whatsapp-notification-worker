@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { runtimeMode } from './module/config.js';
+import { runModule } from './module/runtime.js';
 import { loadConfig } from './config/env.js';
 import { createPrisma } from './database/prisma.js';
 import { EvolutionClient } from './clients/evolution.client.js';
@@ -8,6 +10,7 @@ import { NotificationWorker } from './workers/notification.worker.js';
 import { createLogger } from './utils/logger.js';
 import { reportProgress } from './utils/health.js';
 async function main(): Promise<void> {
+  if(runtimeMode()==='module'){await runModule();return;}
   const config = loadConfig();
   const log = createLogger(config.LOG_LEVEL);
   const workerId = randomUUID();

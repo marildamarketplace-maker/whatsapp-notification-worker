@@ -11,11 +11,13 @@
     "build": "npm run generate && tsc",
     "start": "node --env-file-if-exists=.env dist/src/index.js",
     "dev": "tsx --env-file-if-exists=.env src/index.ts",
-    "test": "vitest run --exclude tests/postgres.integration.test.ts --pool=forks --maxWorkers=2",
+    "test": "vitest run --exclude tests/postgres.integration.test.ts --exclude tests/module-postgres.integration.test.ts --exclude tests/module-media-cleanup.integration.test.ts --pool=forks --maxWorkers=2",
     "test:integration": "vitest run tests/postgres.integration.test.ts --pool=forks --maxWorkers=1",
     "check:db": "tsx --env-file-if-exists=.env scripts/check-db.ts",
     "check:evolution": "tsx --env-file-if-exists=.env scripts/check-evolution.ts",
-    "test:docker": "bash scripts/test-docker.sh"
+    "test:docker": "bash scripts/test-docker.sh",
+    "test:module:integration": "vitest run tests/module-postgres.integration.test.ts --pool=forks --maxWorkers=1",
+    "test:module:media-cleanup": "vitest run tests/module-media-cleanup.integration.test.ts --pool=forks --maxWorkers=1"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",
