@@ -8,6 +8,9 @@ const accepted = z.object({
   status: z.enum(['PENDING','SERVER_ACK','DELIVERY_ACK','READ','PLAYED']),
 });
 const connection = z.object({instance:z.object({state:z.string()})});
+const phoneJid = /^([1-9]\d{9,14})@s\.whatsapp\.net$/;
+const individualJid = /^(?:[1-9]\d{9,14}@s\.whatsapp\.net|[1-9]\d{0,20}@lid)$/;
+const recipientLookup = z.array(z.object({number:z.string(),exists:z.literal(true),jid:z.string()})).length(1);
 export class EvolutionClient implements MessageGateway {
   private readonly http: AxiosInstance;
   private readonly instance: string;
@@ -34,6 +37,22 @@ export class EvolutionClient implements MessageGateway {
       throw new DeliveryError('safe-retry',status === 401 || status === 403 ? 'AUTHENTICATION' : 'CONNECTION_CHECK_FAILED');
     }
   }
+  private async matchesRecipient(number: string, remoteJid: string): Promise<boolean> {
+    if (remoteJid === number) return true;
+    const phone = phoneJid.exec(number)?.[1];
+    if (!phone || !individualJid.test(remoteJid)) return false;
+    try {
+      // Evolution resolves contact aliases before sending. Verify its mapping;
+      // never infer equivalence by removing digits or accept another group.
+      const response = await this.http.post<unknown>(`/chat/whatsappNumbers/${this.instance}`,{numbers:[phone]});
+      const result = recipientLookup.safeParse(response.data);
+      const resolved = result.success ? result.data[0] : undefined;
+      return resolved?.number === phone && resolved.jid === remoteJid;
+    } catch {
+      // The send already happened. Even a lookup 4xx cannot prove send failure.
+      return false;
+    }
+  }
   async send(number: string, text: string, image?: ImageAttachment): Promise<{messageId:string}> {
     // Validate before POST, including when this client is used outside the worker.
     if (image) validateImage(image);
@@ -44,7 +63,7 @@ export class EvolutionClient implements MessageGateway {
         })
         : await this.http.post<unknown>(`/message/sendText/${this.instance}`,{number,text});
       const result = accepted.safeParse(response.data);
-      if (!result.success || result.data.key.remoteJid !== number)
+      if (!result.success || !await this.matchesRecipient(number,result.data.key.remoteJid))
         throw new DeliveryError('uncertain','SEND_RESPONSE_INVALID');
       return {messageId:result.data.key.id};
     } catch (error) {
