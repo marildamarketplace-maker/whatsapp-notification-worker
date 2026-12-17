@@ -15,7 +15,7 @@ export interface ModuleGateway {
   disconnect(name:string):Promise<void>;
   remove(name:string):Promise<void>;
   groups(name:string):Promise<Group[]>;
-  send(name:string,to:string,text:string,image?:ImageAttachment):Promise<{messageId:string}>;
+  send(name:string,to:string,text:string,image?:ImageAttachment,beforeSend?:()=>Promise<void>):Promise<{messageId:string}>;
 }
 export class ModuleEvolutionGateway implements ModuleGateway {
   private readonly http:AxiosInstance;
@@ -56,8 +56,8 @@ export class ModuleEvolutionGateway implements ModuleGateway {
     const unique=new Map(list.map(g=>[g.id,{id:g.id,nome:g.subject?.trim()||'Grupo sem nome'}]));
     return [...unique.values()];
   }
-  async send(name:string,to:string,text:string,image?:ImageAttachment):Promise<{messageId:string}>{
+  async send(name:string,to:string,text:string,image?:ImageAttachment,beforeSend?:()=>Promise<void>):Promise<{messageId:string}>{
     const gateway=new EvolutionClient({...this.config,EVOLUTION_INSTANCE:name},this.http);
-    try {return await gateway.send(to,text,image);} catch(e) {if(e instanceof DeliveryError)throw e;throw new DeliveryError('uncertain','SEND_FAILED');}
+    try {return await gateway.send(to,text,image,beforeSend);} catch(e) {if(e instanceof DeliveryError)throw e;throw new DeliveryError('uncertain','SEND_FAILED');}
   }
 }

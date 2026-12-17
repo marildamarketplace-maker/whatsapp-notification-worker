@@ -11,7 +11,6 @@ const accepted = z.object({
 const connection = z.object({instance:z.object({state:z.string()})});
 const phoneJid = /^([1-9]\d{9,14})@s\.whatsapp\.net$/;
 const individualJid = /^(?:[1-9]\d{9,14}@s\.whatsapp\.net|[1-9]\d{0,20}@lid)$/;
-const recipientLookup = z.array(z.object({number:z.string(),exists:z.literal(true),jid:z.string()})).length(1);
 export class EvolutionClient implements MessageGateway {
   private readonly http: AxiosInstance;
   private readonly instance: string;
@@ -38,33 +37,40 @@ export class EvolutionClient implements MessageGateway {
       throw new DeliveryError('safe-retry',status === 401 || status === 403 ? 'AUTHENTICATION' : 'CONNECTION_CHECK_FAILED');
     }
   }
-  private async matchesRecipient(number: string, remoteJid: string): Promise<boolean> {
-    if (remoteJid === number) return true;
-    const phone = phoneJid.exec(number)?.[1];
-    if (!phone || !individualJid.test(remoteJid)) return false;
+  private async resolveRecipient(number: string): Promise<string> {
+    const phone = phoneJid.exec(number)?.[1] ?? (/^[1-9]\d{9,14}$/.test(number) ? number : undefined);
+    if (!phone) return number; // Groups keep their exact destination.
     try {
-      // Evolution resolves contact aliases before sending. Verify its mapping;
-      // never infer equivalence by removing digits or accept another group.
       const response = await this.http.post<unknown>(`/chat/whatsappNumbers/${this.instance}`,{numbers:[phone]});
-      const result = recipientLookup.safeParse(response.data);
+      const result = z.array(z.object({number:z.string(),exists:z.boolean(),jid:z.string()})).length(1).safeParse(response.data);
       const resolved = result.success ? result.data[0] : undefined;
-      return resolved?.number === phone && resolved.jid === remoteJid;
-    } catch {
-      // The send already happened. Even a lookup 4xx cannot prove send failure.
-      return false;
+      if (!resolved || resolved.number !== phone || !individualJid.test(resolved.jid))
+        throw new DeliveryError('permanent','RECIPIENT_LOOKUP_INVALID');
+      if (!resolved.exists) throw new DeliveryError('permanent','RECIPIENT_NOT_CONFIRMED');
+      return resolved.jid;
+    } catch (error) {
+      if (error instanceof DeliveryError) throw error;
+      // No message POST has started: lookup failures cannot make delivery uncertain.
+      throw new DeliveryError('safe-retry','RECIPIENT_LOOKUP_FAILED');
     }
   }
-  async send(number: string, text: string, image?: ImageAttachment): Promise<{messageId:string}> {
+  async send(number: string, text: string, image?: ImageAttachment, beforeSend?:()=>Promise<void>): Promise<{messageId:string}> {
     // Validate before POST, including when this client is used outside the worker.
     if (image) validateImage(image);
+    const destination = await this.resolveRecipient(number);
+    try {await beforeSend?.();}
+    catch (error) {
+      if (error instanceof DeliveryError) throw error;
+      throw new DeliveryError('permanent','PRE_SEND_AUTHORIZATION_FAILED');
+    }
     try {
       const response = image
         ? await this.http.post<unknown>(`/message/sendMedia/${this.instance}`,{
-          number,mediatype:'image',mimetype:image.mimetype,media:image.media,caption:text,
+          number:destination,mediatype:'image',mimetype:image.mimetype,media:image.media,caption:text,
         })
-        : await this.http.post<unknown>(`/message/sendText/${this.instance}`,{number,text});
+        : await this.http.post<unknown>(`/message/sendText/${this.instance}`,{number:destination,text});
       const result = accepted.safeParse(response.data);
-      if (!result.success || !await this.matchesRecipient(number,result.data.key.remoteJid))
+      if (!result.success || result.data.key.remoteJid !== destination)
         throw new DeliveryError('uncertain','SEND_RESPONSE_INVALID');
       return {messageId:result.data.key.id};
     } catch (error) {
@@ -74,7 +80,7 @@ export class EvolutionClient implements MessageGateway {
       // Even 429/5xx may originate after acceptance: never retry these blindly.
       if (status && [400,401,403,404,405,413,415,422].includes(status))
         throw new DeliveryError('permanent',status === 401 || status === 403 ? 'AUTHENTICATION'
-          : evolutionRejectionCode(status,axios.isAxiosError(error) ? error.response?.data : undefined,number));
+          : evolutionRejectionCode(status,axios.isAxiosError(error) ? error.response?.data : undefined,destination));
       throw new DeliveryError('uncertain',status ? `HTTP_UNCERTAIN_${status}` : 'TRANSPORT_UNCERTAIN');
     }
   }

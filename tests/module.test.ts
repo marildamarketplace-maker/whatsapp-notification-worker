@@ -22,7 +22,7 @@ const message:Message={id:randomUUID(),instancia_id:inst.id,aplicativo_id:inst.a
 const command:Command={id:randomUUID(),instancia_id:inst.id,tipo:'STATUS',geracao:'1',worker_id:randomUUID(),lease_token:randomUUID()};
 function mocks(){
   const repo={claimMessage:vi.fn(),instance:vi.fn().mockResolvedValue(inst),markSending:vi.fn().mockResolvedValue(true),finish:vi.fn().mockResolvedValue(true),claimCommand:vi.fn(),ownsCommand:vi.fn().mockResolvedValue(true),finishCommand:vi.fn().mockResolvedValue(true),updateIdentity:vi.fn().mockResolvedValue(true),publishGroups:vi.fn().mockResolvedValue(true),media:vi.fn(),mediaState:vi.fn(),expiredMedia:vi.fn().mockResolvedValue(null),finishCleanup:vi.fn().mockResolvedValue(true),retryCleanup:vi.fn(),maintenance:vi.fn()} satisfies RuntimeRepository;
-  const gateway={identity:vi.fn().mockResolvedValue({phone:inst.telefone,state:'CONNECTED'}),send:vi.fn().mockResolvedValue({messageId:'provider-fixture'}),create:vi.fn(),connect:vi.fn(),disconnect:vi.fn(),remove:vi.fn(),groups:vi.fn().mockResolvedValue([{id:'120363412284116447@g.us',nome:'Grupo fictício'}])};
+  const gateway={identity:vi.fn().mockResolvedValue({phone:inst.telefone,state:'CONNECTED'}),send:vi.fn(async(_name:string,_to:string,_text:string,_image?:unknown,beforeSend?:()=>Promise<void>)=>{await beforeSend?.();return {messageId:'provider-fixture'};}),create:vi.fn(),connect:vi.fn(),disconnect:vi.fn(),remove:vi.fn(),groups:vi.fn().mockResolvedValue([{id:'120363412284116447@g.us',nome:'Grupo fictício'}])};
   const storage={download:vi.fn(),remove:vi.fn()};
   const service=new ModuleService(repo,gateway,storage,config,createLogger('silent'),async()=>{});
   return {repo,gateway,storage,service};
@@ -113,8 +113,8 @@ describe('module gates and recipient contract',()=>{
 describe('module delivery policy',()=>{
  it('passes exact instance and canonical contact to one POST after markSending',async()=>{
   const {service,repo,gateway}=mocks();await service.processMessage(message);
-  expect(gateway.send).toHaveBeenCalledOnce();expect(gateway.send).toHaveBeenCalledWith(inst.evolution_name,'5537988031061@s.whatsapp.net','Teste fictício',undefined);
-  expect(repo.markSending.mock.invocationCallOrder[0]).toBeLessThan(gateway.send.mock.invocationCallOrder[0]!);
+  expect(gateway.send).toHaveBeenCalledOnce();expect(gateway.send).toHaveBeenCalledWith(inst.evolution_name,'5537988031061@s.whatsapp.net','Teste fictício',undefined,expect.any(Function));
+  expect(repo.markSending).toHaveBeenCalledOnce();
   expect(repo.finish).toHaveBeenCalledWith(message,'ACEITO_EVOLUTION',null,'provider-fixture');
  });
  it('disconnected instance ends as failure without POST',async()=>{
@@ -122,7 +122,7 @@ describe('module delivery policy',()=>{
   expect(gateway.send).not.toHaveBeenCalled();expect(repo.finish).toHaveBeenCalledWith(message,'FALHA','INSTANCE_DISCONNECTED',null);
  });
  it('lease/permission loss before POST produces no side effect',async()=>{
-  const {service,repo,gateway}=mocks();repo.markSending.mockResolvedValue(false);await service.processMessage(message);expect(gateway.send).not.toHaveBeenCalled();
+  const {service,repo,gateway}=mocks();repo.markSending.mockResolvedValue(false);await service.processMessage(message);expect(repo.finish).toHaveBeenCalledWith(message,'FALHA','PRE_SEND_AUTHORIZATION_FAILED',null);
  });
  it.each(['TRANSPORT_UNCERTAIN','HTTP_UNCERTAIN_500','SEND_RESPONSE_INVALID'])('does not retry %s after POST',async code=>{
   const {service,repo,gateway}=mocks();gateway.send.mockRejectedValue(new DeliveryError('uncertain',code));await service.processMessage(message);
@@ -130,6 +130,11 @@ describe('module delivery policy',()=>{
  });
  it.each(['HTTP_REJECTED_400','HTTP_REJECTED_400_RECIPIENT_NOT_ON_WHATSAPP','HTTP_REJECTED_400_TEXT_REQUIRED'])('persists provider rejection %s without retry',async code=>{
   const {service,repo,gateway}=mocks();gateway.send.mockRejectedValue(new DeliveryError('permanent',code));await service.processMessage(message);expect(gateway.send).toHaveBeenCalledOnce();expect(repo.finish).toHaveBeenCalledWith(message,'FALHA',code,null);
+ });
+ it('records lookup transport failure as a pre-send failure rather than uncertain delivery',async()=>{
+  const {service,repo,gateway}=mocks();gateway.send.mockRejectedValue(new DeliveryError('safe-retry','RECIPIENT_LOOKUP_FAILED'));
+  await service.processMessage(message);
+  expect(gateway.send).toHaveBeenCalledOnce();expect(repo.finish).toHaveBeenCalledWith(message,'FALHA','RECIPIENT_LOOKUP_FAILED',null);
  });
  it('persist failure after accepted POST never resends',async()=>{
   const {service,repo,gateway}=mocks();repo.finish.mockRejectedValue(new Error('database unavailable'));await service.processMessage(message);expect(gateway.send).toHaveBeenCalledOnce();
@@ -189,9 +194,10 @@ describe('provider adapters with simulated HTTP transport',()=>{
   const transport=http();transport.get.mockResolvedValue({data:[{name:'different',ownerJid:'5537988031061@s.whatsapp.net',connectionStatus:'open'}]});await expect(new ModuleEvolutionGateway(config,transport as unknown as AxiosInstance).identity('one')).rejects.toThrow();
  });
  it('preserves strict receipt validation for individual contact',async()=>{
-  const transport=http();transport.post.mockResolvedValue({data:{key:{id:'receipt',remoteJid:'5537988031061@s.whatsapp.net',fromMe:true},status:'PENDING'}});
+  const transport=http();const lookup={data:[{number:'5537988031061',exists:true,jid:'5537988031061@s.whatsapp.net'}]};
+  transport.post.mockResolvedValueOnce(lookup).mockResolvedValueOnce({data:{key:{id:'receipt',remoteJid:'5537988031061@s.whatsapp.net',fromMe:true},status:'PENDING'}});
   const g=new ModuleEvolutionGateway(config,transport as unknown as AxiosInstance);expect(await g.send('wa_one','5537988031061@s.whatsapp.net','test')).toEqual({messageId:'receipt'});
-  transport.post.mockResolvedValue({data:{key:{id:'receipt',remoteJid:'different@s.whatsapp.net',fromMe:true},status:'PENDING'}});await expect(g.send('wa_one','5537988031061@s.whatsapp.net','test')).rejects.toMatchObject({kind:'uncertain'});
+  transport.post.mockResolvedValueOnce(lookup).mockResolvedValueOnce({data:{key:{id:'receipt',remoteJid:'different@s.whatsapp.net',fromMe:true},status:'PENDING'}});await expect(g.send('wa_one','5537988031061@s.whatsapp.net','test')).rejects.toMatchObject({kind:'uncertain'});
  });
  it('rejects storage path traversal before network',async()=>{
   const transport=http();const s=new PrivateModuleStorage(config,transport as unknown as AxiosInstance);

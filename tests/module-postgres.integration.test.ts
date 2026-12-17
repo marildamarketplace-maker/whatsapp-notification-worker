@@ -43,7 +43,7 @@ it('legacy PostgreSQL app and user references provision and deliver under the re
  await admin.query('INSERT INTO whatsapp.coordenacao(instancia_id) VALUES($1)',[legacyInstance]);
  await admin.query("INSERT INTO whatsapp.comando(id,instancia_id,tipo,geracao,ator_id) VALUES($1,$2,'CREATE',1,$3)",[createId,legacyInstance,legacyUser]);
  const gateway:ModuleGateway={identity:vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({phone:null,state:'DISCONNECTED'}),
-  create:vi.fn(),connect:vi.fn(),disconnect:vi.fn(),remove:vi.fn(),groups:vi.fn(),send:vi.fn().mockResolvedValue({messageId:'fixture-receipt'})};
+  create:vi.fn(),connect:vi.fn(),disconnect:vi.fn(),remove:vi.fn(),groups:vi.fn(),send:vi.fn(async(_name:string,_to:string,_text:string,_image?:unknown,beforeSend?:()=>Promise<void>)=>{await beforeSend?.();return {messageId:'fixture-receipt'};})};
  const config=loadModuleConfig({NODE_ENV:'test',WHATSAPP_MODULE_ENABLED:'true',WHATSAPP_CUTOVER_ACK:'legacy-senders-stopped',WHATSAPP_DATABASE_URL:connectionString,
   WHATSAPP_QR_ENCRYPTION_KEY:Buffer.alloc(32,7).toString('base64'),EVOLUTION_API_URL:'http://localhost:1',EVOLUTION_API_KEY:'fixture',WHATSAPP_STORAGE_URL:'http://localhost:1',WHATSAPP_STORAGE_SERVICE_KEY:'fixture'});
  const service=new ModuleService(repo,gateway,{download:vi.fn(),remove:vi.fn()},config,createLogger('silent'),async()=>{});

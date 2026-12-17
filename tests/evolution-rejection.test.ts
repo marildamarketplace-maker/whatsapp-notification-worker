@@ -9,6 +9,10 @@ const absent={exists:false,number:phone,jid:recipient};
 const envelope=(reason:unknown)=>({status:400,error:'Bad Request',response:{message:[reason]}});
 async function reject(status:number,body:unknown,to=recipient,image=false) {
   const adapter=vi.fn(async request=>{
+    if (request.url?.startsWith('/chat/whatsappNumbers/')) return {
+      status:200,statusText:'OK',headers:{},config:request,
+      data:[{number:phone,exists:true,jid:recipient}],
+    };
     throw new AxiosError('private provider error','ERR_BAD_REQUEST',request,undefined,
       {status,statusText:'Rejected',data:body,headers:{},config:request});
   });
@@ -16,7 +20,7 @@ async function reject(status:number,body:unknown,to=recipient,image=false) {
   let failure:unknown;
   try {await client.send(to,'test',image?{media:'iVBORw0KGgo=',mimetype:'image/png'}:undefined);}
   catch(error) {failure=error;}
-  expect(adapter).toHaveBeenCalledOnce();
+  expect(adapter).toHaveBeenCalledTimes(to.endsWith('@g.us')?1:2);
   return failure;
 }
 describe('safe provider rejection diagnostics',()=>{

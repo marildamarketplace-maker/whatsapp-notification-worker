@@ -11,7 +11,9 @@ let paths:string[]=[];
 const image=Buffer.from('iVBORw0KGgo=','base64');
 beforeAll(async()=>{
  server=createServer((req,res)=>{body='';path=req.url??'';apiKey=String(req.headers.apikey??'');origin=String(req.headers.origin??'');method=req.method??'';paths.push(path);
- req.on('data',chunk=>body+=chunk);req.on('end',()=>{if(hang)return;res.statusCode=status;
+ req.on('data',chunk=>body+=chunk);req.on('end',()=>{
+ if(path.startsWith('/chat/whatsappNumbers/')){res.setHeader('Content-Type','application/json');res.end(JSON.stringify([{number:'5537988031061',exists:true,jid:'5537988031061@s.whatsapp.net'}]));return;}
+ if(hang)return;res.statusCode=status;
  if(data instanceof Buffer){res.setHeader('Content-Type','image/png');res.end(data);return;}
  res.setHeader('Content-Type','application/json');res.end(JSON.stringify(path.startsWith('/instance/connectionState/')?{instance:{state:liveState}}:data));});});
  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const address=server.address();if(!address||typeof address==='string')throw new Error();url='http://127.0.0.1:'+address.port;
@@ -27,7 +29,7 @@ it('looks up exact instance and strips returned secrets before identity leaves a
 it('sends one canonical individual contact and validates matching receipt',async()=>{
  data={key:{id:'fixture-message',remoteJid:'5537988031061@s.whatsapp.net',fromMe:true},status:'PENDING'};
  expect(await new ModuleEvolutionGateway(config()).send('wa_fixture','5537988031061@s.whatsapp.net','fictício')).toEqual({messageId:'fixture-message'});
- expect(path).toBe('/message/sendText/wa_fixture');expect(method).toBe('POST');expect(JSON.parse(body)).toEqual({number:'5537988031061@s.whatsapp.net',text:'fictício'});
+ expect(paths).toEqual(['/chat/whatsappNumbers/wa_fixture','/message/sendText/wa_fixture']);expect(path).toBe('/message/sendText/wa_fixture');expect(method).toBe('POST');expect(JSON.parse(body)).toEqual({number:'5537988031061@s.whatsapp.net',text:'fictício'});
 });
 it('fetches groups without participants and returns only minimum DTO',async()=>{
  data=[{id:'120363412284116447@g.us',subject:'Fixture',participants:[{id:'private'}]}];

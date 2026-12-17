@@ -63,82 +63,79 @@ describe('image delivery',()=>{
 });
 
 
-describe('recipient confirmation after a valid divergent send receipt',()=>{
+describe('recipient resolution before the send POST',()=>{
  const image={media:'iVBORw0KGgo=',mimetype:'image/png' as const};
- const receipt=(remoteJid:string)=>({key:{id:'receipt-verified',remoteJid,fromMe:true},status:'PENDING'});
+ const receipt=(remoteJid:string)=>({key:{id:'resolved-receipt',remoteJid,fromMe:true},status:'PENDING'});
  const sends=()=>requests.filter(r=>r.path.startsWith('/message/'));
- const lookups=()=>requests.filter(r=>r.path.startsWith('/chat/whatsappNumbers/'));
- function expectOneLookup(originalDigits:string){
-  expect(sends()).toHaveLength(1);expect(lookups()).toHaveLength(1);
-  expect(lookups()[0]).toEqual({method:'POST',path:'/chat/whatsappNumbers/test',body:JSON.stringify({numbers:[originalDigits]})});
- }
- it.each(['text','image'] as const)('keeps canonical %s acceptance on the fast path without a lookup',async kind=>{
+ it.each(['text','image'] as const)('resolves the reported BR regression before sending %s',async kind=>{
+  const phone='5531997953893',jid='553197953893@s.whatsapp.net';
+  lookupBody=[{number:phone,exists:true,jid}];body=receipt(jid);
+  expect(await client().send(phone+'@s.whatsapp.net','test',kind==='image'?image:undefined)).toEqual({messageId:'resolved-receipt'});
+  expect(requests.map(r=>r.path)).toEqual(['/chat/whatsappNumbers/test',kind==='image'?'/message/sendMedia/test':'/message/sendText/test']);
+  expect(JSON.parse(requests[0]!.body)).toEqual({numbers:[phone]});
+  expect(JSON.parse(sends()[0]!.body).number).toBe(jid);
+ });
+ it.each([brazilDigits,brazilJid])('queries digits for %s and sends only the confirmed JID',async number=>{
+  body=receipt(brazilShortJid);
+  expect(await client().send(number,'test')).toEqual({messageId:'resolved-receipt'});
+  expect(JSON.parse(requests[0]!.body)).toEqual({numbers:[brazilDigits]});
+  expect(JSON.parse(sends()[0]!.body).number).toBe(brazilShortJid);
+ });
+ it('supports a provider-confirmed LID',async()=>{
+  const jid='123456789012345@lid';lookupBody=[{number:brazilDigits,exists:true,jid}];body=receipt(jid);
+  expect(await client().send(brazilJid,'test')).toEqual({messageId:'resolved-receipt'});
+ });
+ it.each([
+  [],[{number:brazilDigits,exists:true,jid:brazilShortJid},{number:brazilDigits,exists:true,jid:brazilShortJid}],
+  [{number:brazilShortDigits,exists:true,jid:brazilShortJid}],
+  [{number:brazilDigits,exists:true,jid:'123@g.us'}],
+  [{number:brazilDigits,exists:true,jid:'123@lid.evil'}],
+  [{number:brazilDigits,exists:'true',jid:brazilShortJid}],
+  {number:brazilDigits,exists:true,jid:brazilShortJid},
+ ])('does not send for an invalid/ambiguous lookup %j',async value=>{
+  lookupBody=value;
+  await expect(client().send(brazilJid,'test')).rejects.toMatchObject({kind:'permanent',code:'RECIPIENT_LOOKUP_INVALID'});
+  expect(sends()).toHaveLength(0);
+ });
+ it('does not send when the provider cannot confirm the contact',async()=>{
+  lookupBody=[{number:brazilDigits,exists:false,jid:brazilJid}];
+  await expect(client().send(brazilJid,'test')).rejects.toMatchObject({kind:'permanent',code:'RECIPIENT_NOT_CONFIRMED'});
+  expect(sends()).toHaveLength(0);
+ });
+ it.each([400,401,403,422,429,500])('lookup HTTP %s is a pre-send failure',async code=>{
+  lookupStatus=code;
+  await expect(client().send(brazilJid,'test')).rejects.toMatchObject({kind:'safe-retry',code:'RECIPIENT_LOOKUP_FAILED'});
+  expect(sends()).toHaveLength(0);
+ });
+ it('lookup timeout never sends',async()=>{
+  lookupHang=true;
+  await expect(client().send(brazilJid,'test')).rejects.toMatchObject({kind:'safe-retry',code:'RECIPIENT_LOOKUP_FAILED'});
+  expect(sends()).toHaveLength(0);
+ });
+ it.each([429,500])('does not resend after ambiguous send HTTP %s',async code=>{
+  status=code;
+  await expect(client().send(brazilJid,'test')).rejects.toMatchObject({kind:'uncertain'});
+  expect(sends()).toHaveLength(1);
+ });
+ it('keeps a divergent receipt uncertain without another lookup or send',async()=>{
   body=receipt(brazilJid);
-  expect(await client().send(brazilJid,'canonical',kind==='image'?image:undefined)).toEqual({messageId:'receipt-verified'});
-  expect(sends()).toHaveLength(1);expect(lookups()).toHaveLength(0);
+  await expect(client().send(brazilJid,'test')).rejects.toMatchObject({kind:'uncertain',code:'SEND_RESPONSE_INVALID'});
+  expect(requests).toHaveLength(2);expect(sends()).toHaveLength(1);
  });
- it.each([
-  ['text',brazilDigits,brazilShortJid],['image',brazilDigits,brazilShortJid],
-  ['text',brazilShortDigits,brazilJid],['image',brazilShortDigits,brazilJid],
- ] as const)('accepts %s BR normalization only when lookup confirms %s maps to %s',async(kind,originalDigits,resolvedJid)=>{
-  body=receipt(resolvedJid);lookupBody=[{exists:true,number:originalDigits,jid:resolvedJid}];
-  expect(await client().send(originalDigits+'@s.whatsapp.net','verified',kind==='image'?image:undefined)).toEqual({messageId:'receipt-verified'});
-  expectOneLookup(originalDigits);
-  expect(sends()[0]!.path).toBe(kind==='image'?'/message/sendMedia/test':'/message/sendText/test');
-  expect(JSON.parse(sends()[0]!.body).number).toBe(originalDigits+'@s.whatsapp.net');
+ it('authorizes after resolution and before the only message POST',async()=>{
+  body=receipt(brazilShortJid);let authorized=false;
+  await client().send(brazilJid,'test',undefined,async()=>{
+    expect(requests.map(r=>r.path)).toEqual(['/chat/whatsappNumbers/test']);authorized=true;
+  });
+  expect(authorized).toBe(true);expect(sends()).toHaveLength(1);
  });
- it('accepts a LID receipt only through explicit confirmation of the original phone number',async()=>{
-  const lid='123456789012345@lid';body=receipt(lid);lookupBody=[{exists:true,number:brazilDigits,jid:lid}];
-  expect(await client().send(brazilJid,'verified lid')).toEqual({messageId:'receipt-verified'});expectOneLookup(brazilDigits);
+ it('never sends when final authorization fails after lookup',async()=>{
+  const denied=new Error('authorization denied');
+  await expect(client().send(brazilJid,'test',undefined,async()=>{throw denied;})).rejects.toMatchObject({kind:'permanent',code:'PRE_SEND_AUTHORIZATION_FAILED'});
+  expect(sends()).toHaveLength(0);expect(requests).toHaveLength(1);
  });
- it('does not accept an unrelated receipt JID merely because the lookup exists',async()=>{
-  body=receipt('5511999999999@s.whatsapp.net');
-  await expect(client().send(brazilJid,'wrong recipient')).rejects.toMatchObject({kind:'uncertain'});expectOneLookup(brazilDigits);
- });
- it.each([
-  ['empty array',[]],
-  ['ambiguous array',[{exists:true,number:brazilDigits,jid:brazilShortJid},{exists:true,number:brazilDigits,jid:brazilShortJid}]],
-  ['not on WhatsApp',[{exists:false,number:brazilDigits,jid:brazilShortJid}]],
-  ['missing existence',[{number:brazilDigits,jid:brazilShortJid}]],
-  ['missing number',[{exists:true,jid:brazilShortJid}]],
-  ['missing jid',[{exists:true,number:brazilDigits}]],
-  ['different number',[{exists:true,number:'5537988031062',jid:brazilShortJid}]],
-  ['normalized number echo',[{exists:true,number:brazilShortDigits,jid:brazilShortJid}]],
-  ['different jid',[{exists:true,number:brazilDigits,jid:brazilJid}]],
-  ['object instead of array',{exists:true,number:brazilDigits,jid:brazilShortJid}],
- ] as const)('keeps %s lookup uncertain after exactly one send',async(_name,value)=>{
-  body=receipt(brazilShortJid);lookupBody=value;
-  await expect(client().send(brazilJid,'unverified')).rejects.toMatchObject({kind:'uncertain'});expectOneLookup(brazilDigits);
- });
- it.each([
-  {key:{id:'receipt',remoteJid:brazilShortJid,fromMe:false},status:'PENDING'},
-  {key:{id:'receipt',remoteJid:brazilShortJid},status:'PENDING'},
-  {key:{id:'',remoteJid:brazilShortJid,fromMe:true},status:'PENDING'},
-  {key:{remoteJid:brazilShortJid,fromMe:true},status:'PENDING'},
-  {key:{id:'receipt',remoteJid:brazilShortJid,fromMe:true},status:'ERROR'},
- ])('does not use lookup to rescue an invalid send receipt %j',async value=>{
-  body=value;await expect(client().send(brazilJid,'invalid receipt')).rejects.toMatchObject({kind:'uncertain'});
-  expect(sends()).toHaveLength(1);expect(lookups()).toHaveLength(0);
- });
- it.each([400,401,403,404,422,500])('keeps lookup HTTP%s uncertain rather than treating the accepted send as rejected',async code=>{
-  body=receipt(brazilShortJid);lookupStatus=code;
-  await expect(client().send(brazilJid,'lookup rejected')).rejects.toMatchObject({kind:'uncertain'});expectOneLookup(brazilDigits);
- });
- it('keeps lookup timeout uncertain without repeating the message POST',async()=>{
-  body=receipt(brazilShortJid);lookupHang=true;
-  await expect(client().send(brazilJid,'lookup timeout')).rejects.toMatchObject({kind:'uncertain'});expectOneLookup(brazilDigits);
- });
- it.each(['120363222222222222@g.us','123456789012345@lid.evil',''])('does not look up a contact receipt with an unsupported recipient %s',async remoteJid=>{
-  body=receipt(remoteJid);await expect(client().send(brazilJid,'invalid recipient type')).rejects.toMatchObject({kind:'uncertain'});
-  expect(sends()).toHaveLength(1);expect(lookups()).toHaveLength(0);
- });
- it('never resolves a different group through the phone number lookup',async()=>{
-  body=receipt('120363222222222222@g.us');
-  await expect(client().send('120363111111111111@g.us','wrong group')).rejects.toMatchObject({kind:'uncertain'});
-  expect(sends()).toHaveLength(1);expect(lookups()).toHaveLength(0);
- });
- it('does not accept a LID unless the lookup returns exactly that LID',async()=>{
-  body=receipt('123456789012345@lid');lookupBody=[{exists:true,number:brazilDigits,jid:'123456789012346@lid'}];
-  await expect(client().send(brazilJid,'different lid')).rejects.toMatchObject({kind:'uncertain'});expectOneLookup(brazilDigits);
+ it('does not resolve groups as contacts',async()=>{
+  expect(await client().send('123@g.us','test')).toEqual({messageId:'abc'});
+  expect(requests).toHaveLength(1);
  });
 });

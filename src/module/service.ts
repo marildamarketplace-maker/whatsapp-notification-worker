@@ -39,13 +39,14 @@ export class ModuleService {
         if(!media||media.estado!=='READY'){await this.finish(m,'FALHA','MEDIA_NOT_READY');return;}
         image=await this.storage.download(media);
       }
-      // Last database authorization/lease/generation check, directly before the external POST.
-      if(!await this.repo.markSending(m)){await this.finish(m,'FALHA','PRE_SEND_AUTHORIZATION_FAILED');return;}
-      sending=true;
-      const receipt=await this.gateway.send(i.evolution_name,recipient,m.texto??'',image);
+      // Resolve the contact first; authorize immediately before the message POST.
+      const receipt=await this.gateway.send(i.evolution_name,recipient,m.texto??'',image,async()=>{
+        if(!await this.repo.markSending(m))throw new DeliveryError('permanent','PRE_SEND_AUTHORIZATION_FAILED');
+        sending=true;
+      });
       await this.finish(m,'ACEITO_EVOLUTION',null,receipt.messageId);
     }catch(error){
-      const state=sending && (!(error instanceof DeliveryError)||error.kind!=='permanent')?'INCERTO':'FALHA';
+      const state=(error instanceof DeliveryError?error.kind==='uncertain':sending)?'INCERTO':'FALHA';
       const code=error instanceof DeliveryError?error.code:sending?'SEND_UNCERTAIN':'PRE_SEND_FAILED';
       await this.finish(m,state,code);
     }
